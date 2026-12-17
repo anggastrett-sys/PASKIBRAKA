@@ -1,21 +1,14 @@
 <?php
 error_reporting(0);
 session_start();
-date_default_timezone_set("asia/jakarta");
+date_default_timezone_set("Asia/Jakarta");
 
 if (!isset($_SESSION['panitia']) || ($_SESSION['role'] ?? '') !== 'Panitia') {
   header("location: ../");
   exit;
 }
 
-// ====== Pengaturan database (samakan dengan config.php kamu) ======
-$DB_HOST = 'localhost';
-$DB_USER = 'root';
-$DB_PASS = '';
-$DB_NAME = 'paskibraka';
-// ==================================================================
-
-mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+require_once __DIR__ . '/../config.php';
 
 if (empty($_SESSION['csrf'])) {
   $_SESSION['csrf'] = bin2hex(random_bytes(16));
@@ -52,8 +45,7 @@ function kembali($tab, $jenis, $pesan) {
 }
 
 try {
-  $db = new mysqli($DB_HOST, $DB_USER, $DB_PASS, $DB_NAME);
-  $db->set_charset('utf8mb4');
+  $db = new Database();
 
   if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!hash_equals($_SESSION['csrf'], $_POST['csrf'] ?? '')) {
@@ -68,16 +60,11 @@ try {
         throw new Exception('Nomor tes tidak valid.');
       }
       $kolom  = "nilai$k";
-      $daftar = $db->query(
-        "SELECT u.id, u.user, n.$kolom AS nilai_lama
+      $daftar = $db->queryAll(
+        "SELECT u.id, u.user, n.id_user AS sudah_ada, n.$kolom AS nilai_lama
          FROM users u
          LEFT JOIN nilai n ON n.id_user = u.id
          WHERE u.role = 'Siswa'"
-      )->fetch_all(MYSQLI_ASSOC);
-
-      $stmt = $db->prepare(
-        "INSERT INTO nilai (id_user, $kolom) VALUES (?, ?)
-         ON DUPLICATE KEY UPDATE $kolom = IF($kolom IS NULL, VALUES($kolom), $kolom)"
       );
 
       $tersimpan = 0;
@@ -101,9 +88,15 @@ try {
           continue;
         }
 
-        $stmt->bind_param('id', $id, $nilai);
-        $stmt->execute();
-        $tersimpan++;
+        if ($s['sudah_ada'] !== null) {
+          $ok = $db->save('nilai', [$kolom => $nilai], ['id_user' => $id]);
+        } else {
+          $ok = $db->insert('nilai', ['id_user' => $id, $kolom => $nilai]);
+        }
+
+        if ($ok === 1) {
+          $tersimpan++;
+        }
       }
 
       if ($ditolak) {
@@ -117,25 +110,19 @@ try {
 
     // ---- Keputusan akhir: Lulus / Tidak Lulus (terkunci setelah diputuskan) ----
     if ($aksi === 'simpan_keputusan') {
-      $daftar = $db->query(
-        "SELECT u.id, n.status AS status_lama
+      $daftar = $db->queryAll(
+        "SELECT u.id, n.id_user AS sudah_ada, n.status AS status_lama
          FROM users u
          LEFT JOIN nilai n ON n.id_user = u.id
          WHERE u.role = 'Siswa'"
-      )->fetch_all(MYSQLI_ASSOC);
+      );
 
       $boleh = ['Belum diputuskan', 'Lulus', 'Tidak Lulus'];
-      $stmt  = $db->prepare(
-        "INSERT INTO nilai (id_user, status, catatan) VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE
-           catatan = IF(status = 'Belum diputuskan', VALUES(catatan), catatan),
-           status  = IF(status = 'Belum diputuskan', VALUES(status), status)"
-      );
 
       $tersimpan = 0;
       foreach ($daftar as $s) {
         $id          = (int)$s['id'];
-        $status_lama = $s['status_lama'] ?? 'Belum diputuskan';
+        $status_lama = $s['status_lama'] ?: 'Belum diputuskan';
 
         if ($status_lama !== 'Belum diputuskan') {
           continue;
@@ -154,9 +141,23 @@ try {
         if ($cat === '') {
           $cat = null;
         }
-        $stmt->bind_param('iss', $id, $st, $cat);
-        $stmt->execute();
-        $tersimpan++;
+
+        if ($s['sudah_ada'] !== null) {
+          $ok = $db->save('nilai', [
+            'status'  => $st,
+            'catatan' => $cat,
+          ], ['id_user' => $id]);
+        } else {
+          $ok = $db->insert('nilai', [
+            'id_user' => $id,
+            'status'  => $st,
+            'catatan' => $cat,
+          ]);
+        }
+
+        if ($ok === 1) {
+          $tersimpan++;
+        }
       }
 
       if ($tersimpan === 0) {
@@ -166,12 +167,13 @@ try {
     }
   }
 
-  $rows = $db->query(
+  $rows = $db->queryAll(
     "SELECT u.id, u.user, n.nilai1, n.nilai2, n.nilai3, n.nilai4, n.nilai5, n.status, n.catatan
-     FROM users u LEFT JOIN nilai n ON n.id_user = u.id
+     FROM users u
+     LEFT JOIN nilai n ON n.id_user = u.id
      WHERE u.role = 'Siswa'
      ORDER BY u.user"
-  )->fetch_all(MYSQLI_ASSOC);
+  );
 } catch (Throwable $e) {
   $galat = $e->getMessage();
 }
@@ -186,15 +188,18 @@ foreach ($rows as $r) {
       $terisi[$i]++;
     }
   }
-  $hitung[$r['status'] ?? 'Belum diputuskan']++;
+  $stRingkas = $r['status'] ?: 'Belum diputuskan';
+  if (!isset($hitung[$stRingkas])) {
+    $stRingkas = 'Belum diputuskan';
+  }
+  $hitung[$stRingkas]++;
 }
 ?>
-
 <!doctype html>
 <html lang="id">
 
 <head>
-  <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+  <meta charset="utf-8" />
   <title>BERI PENILAIAN - SELEKSI PASKIBRAKA</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
 
@@ -223,7 +228,7 @@ foreach ($rows as $r) {
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/source-sans-3@5.3.0/index.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/overlayscrollbars@2.16.0/styles/overlayscrollbars.min.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css" crossorigin="anonymous" />
-  <link rel="stylesheet" href="../assets/css/adminlte.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@4.0.0/dist/css/adminlte.min.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="../assets/css/style.css" />
 </head>
 
@@ -250,16 +255,19 @@ foreach ($rows as $r) {
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="light" aria-pressed="false">
                   <i class="bi bi-sun-fill me-2"></i> Light
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="dark" aria-pressed="false">
                   <i class="bi bi-moon-fill me-2"></i> Dark
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center active" data-bs-theme-value="auto" aria-pressed="true">
                   <i class="bi bi-circle-half me-2"></i> Auto
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
             </ul>
@@ -342,7 +350,7 @@ foreach ($rows as $r) {
           <?php if ($galat): ?>
             <div class="alert alert-danger">
               <strong>Gagal memuat data.</strong> <?= htmlspecialchars($galat) ?><br>
-              Jika pesannya soal koneksi, samakan empat baris pengaturan database di bagian atas file ini dengan <code>config.php</code>.
+              Jika pesannya soal koneksi, periksa pengaturan database di <code>config.php</code>.
             </div>
           <?php else: ?>
 
@@ -390,7 +398,7 @@ foreach ($rows as $r) {
                 </div>
                 <div class="card-body table-responsive p-0">
                   <table class="table table-striped table-hover align-middle mb-0">
-                    <thead class="table-grey">
+                    <thead class="table-light">
                       <tr>
                         <th style="width: 50px;">No</th>
                         <th>Username</th>
@@ -409,19 +417,19 @@ foreach ($rows as $r) {
                         <?php $id = (int)$r['id']; $val = $r["nilai$k"]; $sudah_isi = ($val !== null); ?>
                         <tr>
                           <td><?= $no + 1 ?></td>
-                          <td class="fw-semibold"><?= htmlspecialchars($r['user']) ?></td>
+                          <td class="fw-semibold"><?= htmlspecialchars((string)$r['user']) ?></td>
                           <td>
                             <?php if ($sudah_isi): ?>
                               <input type="number" class="form-control bg-body-secondary"
                                      value="<?= htmlspecialchars((string)$val) ?>"
                                      disabled readonly
-                                     aria-label="Nilai tes <?= $k ?> <?= htmlspecialchars($r['user']) ?> (terkunci)">
+                                     aria-label="Nilai tes <?= $k ?> <?= htmlspecialchars((string)$r['user']) ?> (terkunci)">
                             <?php else: ?>
                               <input type="number" class="form-control" name="nilai[<?= $id ?>]"
                                      value=""
                                      min="0" max="100" step="0.01"
                                      placeholder="Isi 0 - 100"
-                                     aria-label="Nilai tes <?= $k ?> <?= htmlspecialchars($r['user']) ?>">
+                                     aria-label="Nilai tes <?= $k ?> <?= htmlspecialchars((string)$r['user']) ?>">
                             <?php endif; ?>
                           </td>
                           <td>
@@ -476,7 +484,7 @@ foreach ($rows as $r) {
                 </div>
                 <div class="card-body table-responsive p-0">
                   <table class="table table-striped table-hover align-middle mb-0">
-                    <thead class="table-grey">
+                    <thead class="table-light">
                       <tr>
                         <th style="width: 50px;">No</th>
                         <th>Username</th>
@@ -500,7 +508,7 @@ foreach ($rows as $r) {
                       <?php foreach ($rows as $no => $r): ?>
                         <?php
                           $id       = (int)$r['id'];
-                          $st       = $r['status'] ?? 'Belum diputuskan';
+                          $st       = $r['status'] ?: 'Belum diputuskan';
                           $terkunci = ($st !== 'Belum diputuskan');
                           $avg      = rata_rata($r);
                           $n_isi    = 0;
@@ -511,7 +519,7 @@ foreach ($rows as $r) {
                         <tr>
                           <td><?= $no + 1 ?></td>
                           <td class="fw-semibold">
-                            <?= htmlspecialchars($r['user']) ?><br>
+                            <?= htmlspecialchars((string)$r['user']) ?><br>
                             <span class="badge text-bg-<?= $n_isi === 5 ? 'success' : 'warning' ?>"><?= $n_isi ?>/5 tes</span>
                           </td>
                           <?php for ($i = 1; $i <= 5; $i++): ?>
@@ -533,7 +541,7 @@ foreach ($rows as $r) {
                           </td>
                           <td>
                             <?php if ($terkunci): ?>
-                              <span class="text-secondary"><?= $r['catatan'] ? htmlspecialchars($r['catatan']) : '-' ?></span>
+                              <span class="text-secondary"><?= !empty($r['catatan']) ? htmlspecialchars((string)$r['catatan']) : '-' ?></span>
                             <?php else: ?>
                               <input type="text" class="form-control form-control-sm" style="min-width: 170px;"
                                      name="catatan[<?= $id ?>]" maxlength="255"
@@ -583,7 +591,92 @@ foreach ($rows as $r) {
   <script src="https://cdn.jsdelivr.net/npm/overlayscrollbars@2.16.0/browser/overlayscrollbars.browser.es6.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.11.8/dist/umd/popper.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.min.js" crossorigin="anonymous"></script>
-  <script src="../assets/js/adminlte.js"></script>
+  <script>
+    (() => {
+      'use strict';
+      const root = document.documentElement;
+      const body = document.body;
+      const KEY = 'lte-theme';
+      const mq = globalThis.matchMedia('(prefers-color-scheme: dark)');
+
+      /* ---------- Tema: Light / Dark / Auto ---------- */
+      const getStored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+      const setStored = (v) => { try { localStorage.setItem(KEY, v); } catch {} };
+
+      function applyTheme(mode) {
+        const theme = mode === 'auto' ? (mq.matches ? 'dark' : 'light') : mode;
+        root.setAttribute('data-bs-theme', theme);
+        root.style.colorScheme = theme;
+
+        document.querySelectorAll('[data-lte-theme-icon]').forEach((el) => {
+          el.classList.toggle('d-none', el.getAttribute('data-lte-theme-icon') !== mode);
+        });
+
+        document.querySelectorAll('[data-bs-theme-value]').forEach((btn) => {
+          const aktif = btn.getAttribute('data-bs-theme-value') === mode;
+          btn.classList.toggle('active', aktif);
+          btn.setAttribute('aria-pressed', aktif ? 'true' : 'false');
+          const cek = btn.querySelector('.bi-check-lg');
+          if (cek) cek.classList.toggle('d-none', !aktif);
+        });
+      }
+
+      const stored = getStored();
+      let mode = (stored === 'light' || stored === 'dark' || stored === 'auto') ? stored : 'auto';
+      applyTheme(mode);
+
+      document.querySelectorAll('[data-bs-theme-value]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          mode = btn.getAttribute('data-bs-theme-value');
+          setStored(mode);
+          applyTheme(mode);
+        });
+      });
+
+      mq.addEventListener('change', () => { if (mode === 'auto') applyTheme('auto'); });
+
+      /* ---------- Sidebar: buka / tutup ---------- */
+      const BREAKPOINT = 992;
+      let overlay = document.querySelector('.sidebar-overlay');
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.className = 'sidebar-overlay';
+        document.querySelector('.app-wrapper').appendChild(overlay);
+      }
+
+      document.querySelectorAll('[data-lte-toggle="sidebar"]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          if (window.innerWidth >= BREAKPOINT) {
+            body.classList.toggle('sidebar-collapse');
+          } else {
+            body.classList.toggle('sidebar-open');
+          }
+        });
+      });
+
+      overlay.addEventListener('click', () => body.classList.remove('sidebar-open'));
+      window.addEventListener('resize', () => {
+        if (window.innerWidth >= BREAKPOINT) body.classList.remove('sidebar-open');
+      });
+
+      /* ---------- Sidebar: filter menu ---------- */
+      const cari = document.querySelector('[data-lte-toggle="sidebar-search"]');
+      const kosong = document.querySelector('[data-lte-search-empty]');
+      if (cari) {
+        cari.addEventListener('input', () => {
+          const q = cari.value.trim().toLowerCase();
+          let ada = 0;
+          document.querySelectorAll('#navigation > .nav-item').forEach((li) => {
+            const cocok = li.textContent.toLowerCase().includes(q);
+            li.hidden = !cocok;
+            if (cocok) ada++;
+          });
+          if (kosong) kosong.hidden = ada !== 0;
+        });
+      }
+    })();
+  </script>
 </body>
 
 </html>
