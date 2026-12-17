@@ -1,21 +1,14 @@
 <?php
 error_reporting(0);
 session_start();
-date_default_timezone_set("asia/jakarta");
+date_default_timezone_set("Asia/Jakarta");
 
-if (!isset($_SESSION['panitia'])) {
+if (!isset($_SESSION['panitia']) || ($_SESSION['role'] ?? '') !== 'Panitia') {
   header("location: ../");
   exit;
 }
 
-// ====== Pengaturan database (samakan dengan config.php kamu) ======
-$DB_HOST = 'localhost';
-$DB_USER = 'root';
-$DB_PASS = '';
-$DB_NAME = 'paskibraka';
-// ==================================================================
-
-mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+require_once __DIR__ . '/../config.php';
 
 $role_target = 'Siswa';
 $filter      = $_GET['filter'] ?? 'semua';
@@ -29,26 +22,9 @@ $uploadDir    = __DIR__ . '/../uploads/berkas/';
 $uploadUrl    = '../uploads/berkas/';
 
 try {
-  $db = new mysqli($DB_HOST, $DB_USER, $DB_PASS, $DB_NAME);
-  $db->set_charset('utf8mb4');
+  $db = new Database();
 
-  // Pastikan tabel pendaftaran tersedia agar tidak error jika belum dibuat
-  $db->query("CREATE TABLE IF NOT EXISTS pendaftaran (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    id_user INT NOT NULL,
-    nama_lengkap VARCHAR(150) NOT NULL,
-    kelas VARCHAR(50) NOT NULL,
-    tanggal_lahir DATE NOT NULL,
-    jenis_kelamin ENUM('Laki-laki', 'Perempuan') NOT NULL,
-    tinggi_badan INT DEFAULT NULL,
-    berat_badan INT DEFAULT NULL,
-    no_hp VARCHAR(20) DEFAULT NULL,
-    berkas VARCHAR(255) NOT NULL,
-    diperbarui_pada TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    UNIQUE KEY uk_pendaftaran_user (id_user)
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-
-  $stmt = $db->prepare(
+  $semuaPeserta = $db->queryAll(
     "SELECT
         u.id AS id_user,
         u.user,
@@ -66,11 +42,9 @@ try {
      FROM users u
      LEFT JOIN pendaftaran p ON p.id_user = u.id
      WHERE u.role = ?
-     ORDER BY (p.id IS NULL) ASC, u.user ASC"
+     ORDER BY (p.id IS NULL) ASC, u.user ASC",
+    [$role_target]
   );
-  $stmt->bind_param('s', $role_target);
-  $stmt->execute();
-  $semuaPeserta = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 } catch (Throwable $e) {
   $galat = $e->getMessage();
 }
@@ -98,12 +72,11 @@ foreach ($semuaPeserta as $row) {
   }
 }
 ?>
-
 <!doctype html>
 <html lang="id">
 
 <head>
-  <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+  <meta charset="utf-8" />
   <title>DATA PESERTA - SELEKSI PASKIBRAKA</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
 
@@ -132,7 +105,7 @@ foreach ($semuaPeserta as $row) {
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/source-sans-3@5.3.0/index.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/overlayscrollbars@2.16.0/styles/overlayscrollbars.min.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css" crossorigin="anonymous" />
-  <link rel="stylesheet" href="../assets/css/adminlte.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@4.0.0/dist/css/adminlte.min.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="../assets/css/style.css" />
 </head>
 
@@ -160,16 +133,19 @@ foreach ($semuaPeserta as $row) {
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="light" aria-pressed="false">
                   <i class="bi bi-sun-fill me-2"></i> Light
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="dark" aria-pressed="false">
                   <i class="bi bi-moon-fill me-2"></i> Dark
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center active" data-bs-theme-value="auto" aria-pressed="true">
                   <i class="bi bi-circle-half me-2"></i> Auto
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
             </ul>
@@ -246,7 +222,7 @@ foreach ($semuaPeserta as $row) {
           <?php if ($galat): ?>
             <div class="alert alert-danger">
               <strong>Gagal memuat data.</strong> <?= htmlspecialchars($galat) ?><br>
-              Jika pesannya soal koneksi, samakan empat baris pengaturan database di bagian atas file ini dengan <code>config.php</code>.
+              Jika pesannya soal koneksi, periksa pengaturan database di <code>config.php</code>.
             </div>
           <?php else: ?>
 
@@ -280,7 +256,7 @@ foreach ($semuaPeserta as $row) {
 
               <div class="card-body table-responsive p-0">
                 <table class="table table-striped table-hover align-middle mb-0">
-                  <thead class="table-grey">
+                  <thead class="table-light">
                     <tr>
                       <th style="width: 50px;">No</th>
                       <th>Username</th>
@@ -307,15 +283,15 @@ foreach ($semuaPeserta as $row) {
                         ?>
                         <tr>
                           <td><?= $no++ ?></td>
-                          <td class="fw-semibold"><?= htmlspecialchars($row['user']) ?></td>
-                          <td><?= $sudah ? htmlspecialchars($row['nama_lengkap']) : '<span class="text-muted">-</span>' ?></td>
-                          <td><?= $sudah ? htmlspecialchars($row['kelas']) : '<span class="text-muted">-</span>' ?></td>
+                          <td class="fw-semibold"><?= htmlspecialchars((string)$row['user']) ?></td>
+                          <td><?= $sudah ? htmlspecialchars((string)$row['nama_lengkap']) : '<span class="text-muted">-</span>' ?></td>
+                          <td><?= $sudah ? htmlspecialchars((string)$row['kelas']) : '<span class="text-muted">-</span>' ?></td>
                           <td>
                             <?= ($sudah && !empty($row['tanggal_lahir']))
                               ? htmlspecialchars(date('d/m/Y', strtotime($row['tanggal_lahir'])))
                               : '<span class="text-muted">-</span>' ?>
                           </td>
-                          <td><?= $sudah ? htmlspecialchars($row['jenis_kelamin']) : '<span class="text-muted">-</span>' ?></td>
+                          <td><?= $sudah ? htmlspecialchars((string)$row['jenis_kelamin']) : '<span class="text-muted">-</span>' ?></td>
                           <td>
                             <?php if ($sudah && ($row['tinggi_badan'] || $row['berat_badan'])): ?>
                               <?= $row['tinggi_badan'] ? (int)$row['tinggi_badan'] . ' cm' : '-' ?> /
@@ -326,14 +302,14 @@ foreach ($semuaPeserta as $row) {
                           </td>
                           <td>
                             <?= ($sudah && !empty($row['no_hp']))
-                              ? htmlspecialchars($row['no_hp'])
+                              ? htmlspecialchars((string)$row['no_hp'])
                               : '<span class="text-muted">-</span>' ?>
                           </td>
                           <td>
                             <?php if ($sudah): ?>
                               <span class="badge text-bg-success">Sudah Mengisi</span><br>
                               <small class="text-secondary">
-                                <?= htmlspecialchars(date('d/m/Y H:i', strtotime($row['diperbarui_pada']))) ?>
+                                <?= !empty($row['diperbarui_pada']) ? htmlspecialchars(date('d/m/Y H:i', strtotime($row['diperbarui_pada']))) : '-' ?>
                               </small>
                             <?php else: ?>
                               <span class="badge text-bg-secondary">Belum Mengisi</span>
@@ -346,7 +322,7 @@ foreach ($semuaPeserta as $row) {
                                   class="btn btn-outline-primary"
                                   data-bs-toggle="modal"
                                   data-bs-target="#modalBerkas"
-                                  data-nama="<?= htmlspecialchars($row['nama_lengkap'] ?: $row['user'], ENT_QUOTES, 'UTF-8') ?>"
+                                  data-nama="<?= htmlspecialchars((string)($row['nama_lengkap'] ?: $row['user']), ENT_QUOTES, 'UTF-8') ?>"
                                   data-url="<?= htmlspecialchars($fileUrl, ENT_QUOTES, 'UTF-8') ?>"
                                   data-ext="<?= htmlspecialchars($extFile, ENT_QUOTES, 'UTF-8') ?>">
                                   <i class="bi bi-eye me-1"></i>Lihat
@@ -414,8 +390,96 @@ foreach ($semuaPeserta as $row) {
   <script src="https://cdn.jsdelivr.net/npm/overlayscrollbars@2.16.0/browser/overlayscrollbars.browser.es6.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.11.8/dist/umd/popper.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.min.js" crossorigin="anonymous"></script>
-  <script src="../assets/js/adminlte.js"></script>
 
+  <!-- Tema, sidebar, dan filter menu -->
+  <script>
+    (() => {
+      'use strict';
+      const root = document.documentElement;
+      const body = document.body;
+      const KEY = 'lte-theme';
+      const mq = globalThis.matchMedia('(prefers-color-scheme: dark)');
+
+      /* ---------- Tema: Light / Dark / Auto ---------- */
+      const getStored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+      const setStored = (v) => { try { localStorage.setItem(KEY, v); } catch {} };
+
+      function applyTheme(mode) {
+        const theme = mode === 'auto' ? (mq.matches ? 'dark' : 'light') : mode;
+        root.setAttribute('data-bs-theme', theme);
+        root.style.colorScheme = theme;
+
+        document.querySelectorAll('[data-lte-theme-icon]').forEach((el) => {
+          el.classList.toggle('d-none', el.getAttribute('data-lte-theme-icon') !== mode);
+        });
+
+        document.querySelectorAll('[data-bs-theme-value]').forEach((btn) => {
+          const aktif = btn.getAttribute('data-bs-theme-value') === mode;
+          btn.classList.toggle('active', aktif);
+          btn.setAttribute('aria-pressed', aktif ? 'true' : 'false');
+          const cek = btn.querySelector('.bi-check-lg');
+          if (cek) cek.classList.toggle('d-none', !aktif);
+        });
+      }
+
+      const stored = getStored();
+      let mode = (stored === 'light' || stored === 'dark' || stored === 'auto') ? stored : 'auto';
+      applyTheme(mode);
+
+      document.querySelectorAll('[data-bs-theme-value]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          mode = btn.getAttribute('data-bs-theme-value');
+          setStored(mode);
+          applyTheme(mode);
+        });
+      });
+
+      mq.addEventListener('change', () => { if (mode === 'auto') applyTheme('auto'); });
+
+      /* ---------- Sidebar: buka / tutup ---------- */
+      const BREAKPOINT = 992;
+      let overlay = document.querySelector('.sidebar-overlay');
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.className = 'sidebar-overlay';
+        document.querySelector('.app-wrapper').appendChild(overlay);
+      }
+
+      document.querySelectorAll('[data-lte-toggle="sidebar"]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          if (window.innerWidth >= BREAKPOINT) {
+            body.classList.toggle('sidebar-collapse');
+          } else {
+            body.classList.toggle('sidebar-open');
+          }
+        });
+      });
+
+      overlay.addEventListener('click', () => body.classList.remove('sidebar-open'));
+      window.addEventListener('resize', () => {
+        if (window.innerWidth >= BREAKPOINT) body.classList.remove('sidebar-open');
+      });
+
+      /* ---------- Sidebar: filter menu ---------- */
+      const cari = document.querySelector('[data-lte-toggle="sidebar-search"]');
+      const kosong = document.querySelector('[data-lte-search-empty]');
+      if (cari) {
+        cari.addEventListener('input', () => {
+          const q = cari.value.trim().toLowerCase();
+          let ada = 0;
+          document.querySelectorAll('#navigation > .nav-item').forEach((li) => {
+            const cocok = li.textContent.toLowerCase().includes(q);
+            li.hidden = !cocok;
+            if (cocok) ada++;
+          });
+          if (kosong) kosong.hidden = ada !== 0;
+        });
+      }
+    })();
+  </script>
+
+  <!-- Pratinjau berkas -->
   <script>
     const modalBerkas = document.getElementById('modalBerkas');
     if (modalBerkas) {
