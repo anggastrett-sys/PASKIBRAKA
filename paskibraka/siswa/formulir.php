@@ -1,7 +1,7 @@
 <?php
 error_reporting(0);
 session_start();
-date_default_timezone_set("asia/jakarta");
+date_default_timezone_set("Asia/Jakarta");
 
 if (!isset($_SESSION['siswa']) || ($_SESSION['role'] ?? '') !== 'Siswa') {
   header("location: ../");
@@ -12,12 +12,7 @@ if (empty($_SESSION['csrf'])) {
   $_SESSION['csrf'] = bin2hex(random_bytes(32));
 }
 
-$DB_HOST = 'localhost';
-$DB_USER = 'root';
-$DB_PASS = '';
-$DB_NAME = 'paskibraka';
-
-mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+require_once __DIR__ . '/../config.php';
 
 $nama    = $_SESSION['username'] ?? '';
 $galat   = '';
@@ -30,14 +25,10 @@ $uploadDir = __DIR__ . '/../uploads/berkas/';
 $uploadUrl = '../uploads/berkas/';
 
 try {
-  $db = new mysqli($DB_HOST, $DB_USER, $DB_PASS, $DB_NAME);
-  $db->set_charset('utf8mb4');
+  $db = new Database();
 
   // Ambil ID siswa yang sedang login
-  $stmtUser = $db->prepare("SELECT id FROM users WHERE user = ? AND role = 'Siswa' LIMIT 1");
-  $stmtUser->bind_param('s', $nama);
-  $stmtUser->execute();
-  $userRow = $stmtUser->get_result()->fetch_assoc();
+  $userRow = $db->get('users', ['user' => $nama, 'role' => 'Siswa']);
   $idUser  = $userRow['id'] ?? null;
 
   if (!$idUser) {
@@ -45,15 +36,12 @@ try {
   }
 
   // Ambil data pendaftaran jika siswa sudah pernah mengisi
-  $stmtCek = $db->prepare("SELECT * FROM pendaftaran WHERE id_user = ? LIMIT 1");
-  $stmtCek->bind_param('i', $idUser);
-  $stmtCek->execute();
-  $dataLama = $stmtCek->get_result()->fetch_assoc();
+  $dataLama = $db->get('pendaftaran', ['id_user' => $idUser]) ?: null;
 
   // Proses kirim formulir
   if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['aksi'] ?? '') === 'simpan_formulir') {
 
-    // Formulir yang sudah terkirim terkunci: tidak bisa diubah, diganti berkasnya, atau dihapus
+    // Formulir yang sudah terkirim terkunci
     if ($dataLama) {
       throw new RuntimeException('Formulir sudah dikirim dan tidak dapat diubah lagi.');
     }
@@ -79,89 +67,72 @@ try {
     }
 
     // Penanganan upload file
-    $namaFileSimpan = $dataLama['berkas'] ?? '';
+    $namaFileSimpan = '';
+    $tujuan         = null;
     $fileDiunggah   = isset($_FILES['berkas']) && $_FILES['berkas']['error'] !== UPLOAD_ERR_NO_FILE;
 
-    if (!$fileDiunggah && $namaFileSimpan === '') {
+    if (!$fileDiunggah) {
       throw new RuntimeException('Berkas pendaftaran wajib diunggah.');
     }
 
-    if ($fileDiunggah) {
-      $file = $_FILES['berkas'];
+    $file = $_FILES['berkas'];
 
-      if ($file['error'] !== UPLOAD_ERR_OK) {
-        throw new RuntimeException('Gagal mengunggah berkas. Pastikan ukuran file tidak melebihi batas server.');
-      }
+    if ($file['error'] !== UPLOAD_ERR_OK) {
+      throw new RuntimeException('Gagal mengunggah berkas. Pastikan ukuran file tidak melebihi batas server.');
+    }
 
-      if ($file['size'] > 2 * 1024 * 1024) {
-        throw new RuntimeException('Ukuran berkas maksimal 2 MB.');
-      }
+    if ($file['size'] > 2 * 1024 * 1024) {
+      throw new RuntimeException('Ukuran berkas maksimal 2 MB.');
+    }
 
-      $ekstensiDiizinkan = ['pdf', 'jpg', 'jpeg', 'png'];
-      $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-      if (!in_array($ext, $ekstensiDiizinkan, true)) {
-        throw new RuntimeException('Format berkas harus PDF, JPG, JPEG, atau PNG.');
-      }
+    $ekstensiDiizinkan = ['pdf', 'jpg', 'jpeg', 'png'];
+    $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+    if (!in_array($ext, $ekstensiDiizinkan, true)) {
+      throw new RuntimeException('Format berkas harus PDF, JPG, JPEG, atau PNG.');
+    }
 
+    if (class_exists('finfo')) {
       $finfo = new finfo(FILEINFO_MIME_TYPE);
       $mime  = $finfo->file($file['tmp_name']);
       $mimeDiizinkan = ['application/pdf', 'image/jpeg', 'image/png'];
       if (!in_array($mime, $mimeDiizinkan, true)) {
         throw new RuntimeException('Isi file tidak sesuai dengan format PDF atau gambar.');
       }
-
-      if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true)) {
-        throw new RuntimeException('Gagal membuat folder penyimpanan berkas.');
-      }
-
-      $namaFileBaru = 'berkas_' . $idUser . '_' . time() . '.' . $ext;
-      $tujuan       = $uploadDir . $namaFileBaru;
-
-      if (!move_uploaded_file($file['tmp_name'], $tujuan)) {
-        throw new RuntimeException('Gagal menyimpan file yang diunggah.');
-      }
-
-      // Hapus file lama jika mengganti berkas
-      if (!empty($dataLama['berkas']) && is_file($uploadDir . $dataLama['berkas'])) {
-        @unlink($uploadDir . $dataLama['berkas']);
-      }
-
-      $namaFileSimpan = $namaFileBaru;
     }
 
-    // Simpan baru atau perbarui jika sudah ada
-    $stmtSimpan = $db->prepare(
-      "INSERT INTO pendaftaran
-        (id_user, nama_lengkap, kelas, tanggal_lahir, jenis_kelamin, tinggi_badan, berat_badan, no_hp, berkas)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-        nama_lengkap  = VALUES(nama_lengkap),
-        kelas         = VALUES(kelas),
-        tanggal_lahir = VALUES(tanggal_lahir),
-        jenis_kelamin = VALUES(jenis_kelamin),
-        tinggi_badan  = VALUES(tinggi_badan),
-        berat_badan   = VALUES(berat_badan),
-        no_hp         = VALUES(no_hp),
-        berkas        = VALUES(berkas)"
-    );
-    $stmtSimpan->bind_param(
-      'issssiiss',
-      $idUser,
-      $namaLengkap,
-      $kelas,
-      $tanggalLahir,
-      $jenisKelamin,
-      $tinggiBadan,
-      $beratBadan,
-      $noHp,
-      $namaFileSimpan
-    );
-    $stmtSimpan->execute();
+    if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true)) {
+      throw new RuntimeException('Gagal membuat folder penyimpanan berkas.');
+    }
 
-    $_SESSION['flash_sukses'] = $dataLama
-      ? 'Data formulir dan berkas berhasil diperbarui.'
-      : 'Formulir pendaftaran berhasil dikirim.';
+    $namaFileBaru = 'berkas_' . $idUser . '_' . time() . '.' . $ext;
+    $tujuan       = $uploadDir . $namaFileBaru;
 
+    if (!move_uploaded_file($file['tmp_name'], $tujuan)) {
+      throw new RuntimeException('Gagal menyimpan file yang diunggah.');
+    }
+
+    $namaFileSimpan = $namaFileBaru;
+
+    $simpan = $db->insert('pendaftaran', [
+      'id_user'       => $idUser,
+      'nama_lengkap'  => $namaLengkap,
+      'kelas'         => $kelas,
+      'tanggal_lahir' => $tanggalLahir,
+      'jenis_kelamin' => $jenisKelamin,
+      'tinggi_badan'  => $tinggiBadan,
+      'berat_badan'   => $beratBadan,
+      'no_hp'         => $noHp,
+      'berkas'        => $namaFileSimpan,
+    ]);
+
+    if ($simpan !== 1) {
+      if ($tujuan && is_file($tujuan)) {
+        @unlink($tujuan);
+      }
+      throw new RuntimeException('Gagal menyimpan formulir pendaftaran ke database.');
+    }
+
+    $_SESSION['flash_sukses'] = 'Formulir pendaftaran berhasil dikirim.';
     header('Location: formulir.php');
     exit;
   }
@@ -169,7 +140,6 @@ try {
   $galat = $e->getMessage();
 }
 
-// Nilai form (prioritaskan input terakhir jika ada error, lalu data lama dari DB)
 $val = [
   'nama_lengkap'  => $_POST['nama_lengkap']  ?? ($dataLama['nama_lengkap']  ?? ''),
   'kelas'         => $_POST['kelas']         ?? ($dataLama['kelas']         ?? ''),
@@ -180,12 +150,11 @@ $val = [
   'no_hp'         => $_POST['no_hp']         ?? ($dataLama['no_hp']         ?? ''),
 ];
 ?>
-
 <!doctype html>
 <html lang="id">
 
 <head>
-  <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+  <meta charset="utf-8" />
   <title>FORMULIR PENDAFTARAN - SELEKSI PASKIBRAKA</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
 
@@ -214,7 +183,7 @@ $val = [
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/source-sans-3@5.3.0/index.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/overlayscrollbars@2.16.0/styles/overlayscrollbars.min.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css" crossorigin="anonymous" />
-  <link rel="stylesheet" href="../assets/css/adminlte.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@4.0.0/dist/css/adminlte.min.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="../assets/css/style.css" />
 </head>
 
@@ -242,16 +211,19 @@ $val = [
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="light" aria-pressed="false">
                   <i class="bi bi-sun-fill me-2"></i> Light
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="dark" aria-pressed="false">
                   <i class="bi bi-moon-fill me-2"></i> Dark
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center active" data-bs-theme-value="auto" aria-pressed="true">
                   <i class="bi bi-circle-half me-2"></i> Auto
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
             </ul>
@@ -345,7 +317,6 @@ $val = [
                 <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['csrf']) ?>">
                 <input type="hidden" name="aksi" value="simpan_formulir">
 
-                <!-- Jika sudah terkirim, seluruh isian dikunci (tidak bisa diedit) -->
                 <fieldset <?= $dataLama ? 'disabled' : '' ?>>
                 <div class="card shadow-sm mb-3">
                   <div class="card-header">
@@ -359,7 +330,7 @@ $val = [
                       <label for="nama_lengkap" class="form-label">Nama Lengkap <span class="text-danger">*</span></label>
                       <input type="text" id="nama_lengkap" name="nama_lengkap" class="form-control"
                         maxlength="150" placeholder="Masukkan nama lengkap sesuai rapor"
-                        value="<?= htmlspecialchars($val['nama_lengkap']) ?>" required>
+                        value="<?= htmlspecialchars((string)$val['nama_lengkap']) ?>" required>
                     </div>
 
                     <div class="row">
@@ -367,13 +338,13 @@ $val = [
                         <label for="kelas" class="form-label">Kelas <span class="text-danger">*</span></label>
                         <input type="text" id="kelas" name="kelas" class="form-control"
                           maxlength="50" placeholder="Contoh: X-1 / XI MIPA 2"
-                          value="<?= htmlspecialchars($val['kelas']) ?>" required>
+                          value="<?= htmlspecialchars((string)$val['kelas']) ?>" required>
                       </div>
 
                       <div class="col-md-6 mb-3">
                         <label for="tanggal_lahir" class="form-label">Tanggal Lahir <span class="text-danger">*</span></label>
                         <input type="date" id="tanggal_lahir" name="tanggal_lahir" class="form-control"
-                          value="<?= htmlspecialchars($val['tanggal_lahir']) ?>" required>
+                          value="<?= htmlspecialchars((string)$val['tanggal_lahir']) ?>" required>
                       </div>
                     </div>
 
@@ -391,7 +362,7 @@ $val = [
                         <label for="no_hp" class="form-label">No. HP / WhatsApp</label>
                         <input type="tel" id="no_hp" name="no_hp" class="form-control"
                           maxlength="20" placeholder="Contoh: 081234567890"
-                          value="<?= htmlspecialchars($val['no_hp']) ?>">
+                          value="<?= htmlspecialchars((string)$val['no_hp']) ?>">
                       </div>
                     </div>
 
@@ -400,14 +371,14 @@ $val = [
                         <label for="tinggi_badan" class="form-label">Tinggi Badan (cm)</label>
                         <input type="number" id="tinggi_badan" name="tinggi_badan" class="form-control"
                           min="100" max="250" placeholder="Contoh: 170"
-                          value="<?= htmlspecialchars($val['tinggi_badan']) ?>">
+                          value="<?= htmlspecialchars((string)$val['tinggi_badan']) ?>">
                       </div>
 
                       <div class="col-md-6 mb-3">
                         <label for="berat_badan" class="form-label">Berat Badan (kg)</label>
                         <input type="number" id="berat_badan" name="berat_badan" class="form-control"
                           min="30" max="150" placeholder="Contoh: 58"
-                          value="<?= htmlspecialchars($val['berat_badan']) ?>">
+                          value="<?= htmlspecialchars((string)$val['berat_badan']) ?>">
                       </div>
                     </div>
 
@@ -462,36 +433,40 @@ $val = [
                   <?php else: ?>
                     <dl class="row mb-0">
                       <dt class="col-sm-5">Nama Lengkap</dt>
-                      <dd class="col-sm-7"><?= htmlspecialchars($dataLama['nama_lengkap']) ?></dd>
+                      <dd class="col-sm-7"><?= htmlspecialchars((string)$dataLama['nama_lengkap']) ?></dd>
 
                       <dt class="col-sm-5">Kelas</dt>
-                      <dd class="col-sm-7"><?= htmlspecialchars($dataLama['kelas']) ?></dd>
+                      <dd class="col-sm-7"><?= htmlspecialchars((string)$dataLama['kelas']) ?></dd>
 
                       <dt class="col-sm-5">Tanggal Lahir</dt>
-                      <dd class="col-sm-7"><?= htmlspecialchars(date('d/m/Y', strtotime($dataLama['tanggal_lahir']))) ?></dd>
+                      <dd class="col-sm-7"><?= !empty($dataLama['tanggal_lahir']) ? htmlspecialchars(date('d/m/Y', strtotime($dataLama['tanggal_lahir']))) : '-' ?></dd>
 
                       <dt class="col-sm-5">Jenis Kelamin</dt>
-                      <dd class="col-sm-7"><?= htmlspecialchars($dataLama['jenis_kelamin']) ?></dd>
+                      <dd class="col-sm-7"><?= htmlspecialchars((string)$dataLama['jenis_kelamin']) ?></dd>
 
                       <dt class="col-sm-5">Postur</dt>
                       <dd class="col-sm-7">
-                        <?= $dataLama['tinggi_badan'] ? (int)$dataLama['tinggi_badan'] . ' cm' : '-' ?> /
-                        <?= $dataLama['berat_badan'] ? (int)$dataLama['berat_badan'] . ' kg' : '-' ?>
+                        <?= !empty($dataLama['tinggi_badan']) ? (int)$dataLama['tinggi_badan'] . ' cm' : '-' ?> /
+                        <?= !empty($dataLama['berat_badan']) ? (int)$dataLama['berat_badan'] . ' kg' : '-' ?>
                       </dd>
 
                       <dt class="col-sm-5">No. HP / WA</dt>
-                      <dd class="col-sm-7"><?= $dataLama['no_hp'] ? htmlspecialchars($dataLama['no_hp']) : '-' ?></dd>
+                      <dd class="col-sm-7"><?= !empty($dataLama['no_hp']) ? htmlspecialchars((string)$dataLama['no_hp']) : '-' ?></dd>
 
                       <dt class="col-sm-5">Berkas</dt>
                       <dd class="col-sm-7">
-                        <a href="<?= htmlspecialchars($uploadUrl . $dataLama['berkas']) ?>" target="_blank" class="btn btn-sm btn-outline-primary">
-                          <i class="bi bi-file-earmark-arrow-down me-1"></i> Lihat Berkas
-                        </a>
+                        <?php if (!empty($dataLama['berkas'])): ?>
+                          <a href="<?= htmlspecialchars($uploadUrl . $dataLama['berkas']) ?>" target="_blank" class="btn btn-sm btn-outline-primary">
+                            <i class="bi bi-file-earmark-arrow-down me-1"></i> Lihat Berkas
+                          </a>
+                        <?php else: ?>
+                          -
+                        <?php endif; ?>
                       </dd>
 
                       <dt class="col-sm-5 mb-0">Terakhir Diubah</dt>
                       <dd class="col-sm-7 mb-0 text-secondary">
-                        <small><?= htmlspecialchars(date('d/m/Y H:i', strtotime($dataLama['diperbarui_pada']))) ?></small>
+                        <small><?= !empty($dataLama['diperbarui_pada']) ? htmlspecialchars(date('d/m/Y H:i', strtotime($dataLama['diperbarui_pada']))) : '-' ?></small>
                       </dd>
                     </dl>
                   <?php endif; ?>
@@ -512,7 +487,92 @@ $val = [
   <script src="https://cdn.jsdelivr.net/npm/overlayscrollbars@2.16.0/browser/overlayscrollbars.browser.es6.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.11.8/dist/umd/popper.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.min.js" crossorigin="anonymous"></script>
-  <script src="../assets/js/adminlte.js"></script>
+  <script>
+    (() => {
+      'use strict';
+      const root = document.documentElement;
+      const body = document.body;
+      const KEY = 'lte-theme';
+      const mq = globalThis.matchMedia('(prefers-color-scheme: dark)');
+
+      /* ---------- Tema: Light / Dark / Auto ---------- */
+      const getStored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+      const setStored = (v) => { try { localStorage.setItem(KEY, v); } catch {} };
+
+      function applyTheme(mode) {
+        const theme = mode === 'auto' ? (mq.matches ? 'dark' : 'light') : mode;
+        root.setAttribute('data-bs-theme', theme);
+        root.style.colorScheme = theme;
+
+        document.querySelectorAll('[data-lte-theme-icon]').forEach((el) => {
+          el.classList.toggle('d-none', el.getAttribute('data-lte-theme-icon') !== mode);
+        });
+
+        document.querySelectorAll('[data-bs-theme-value]').forEach((btn) => {
+          const aktif = btn.getAttribute('data-bs-theme-value') === mode;
+          btn.classList.toggle('active', aktif);
+          btn.setAttribute('aria-pressed', aktif ? 'true' : 'false');
+          const cek = btn.querySelector('.bi-check-lg');
+          if (cek) cek.classList.toggle('d-none', !aktif);
+        });
+      }
+
+      const stored = getStored();
+      let mode = (stored === 'light' || stored === 'dark' || stored === 'auto') ? stored : 'auto';
+      applyTheme(mode);
+
+      document.querySelectorAll('[data-bs-theme-value]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          mode = btn.getAttribute('data-bs-theme-value');
+          setStored(mode);
+          applyTheme(mode);
+        });
+      });
+
+      mq.addEventListener('change', () => { if (mode === 'auto') applyTheme('auto'); });
+
+      /* ---------- Sidebar: buka / tutup ---------- */
+      const BREAKPOINT = 992;
+      let overlay = document.querySelector('.sidebar-overlay');
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.className = 'sidebar-overlay';
+        document.querySelector('.app-wrapper').appendChild(overlay);
+      }
+
+      document.querySelectorAll('[data-lte-toggle="sidebar"]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          if (window.innerWidth >= BREAKPOINT) {
+            body.classList.toggle('sidebar-collapse');
+          } else {
+            body.classList.toggle('sidebar-open');
+          }
+        });
+      });
+
+      overlay.addEventListener('click', () => body.classList.remove('sidebar-open'));
+      window.addEventListener('resize', () => {
+        if (window.innerWidth >= BREAKPOINT) body.classList.remove('sidebar-open');
+      });
+
+      /* ---------- Sidebar: filter menu ---------- */
+      const cari = document.querySelector('[data-lte-toggle="sidebar-search"]');
+      const kosong = document.querySelector('[data-lte-search-empty]');
+      if (cari) {
+        cari.addEventListener('input', () => {
+          const q = cari.value.trim().toLowerCase();
+          let ada = 0;
+          document.querySelectorAll('#navigation > .nav-item').forEach((li) => {
+            const cocok = li.textContent.toLowerCase().includes(q);
+            li.hidden = !cocok;
+            if (cocok) ada++;
+          });
+          if (kosong) kosong.hidden = ada !== 0;
+        });
+      }
+    })();
+  </script>
 </body>
 
 </html>
