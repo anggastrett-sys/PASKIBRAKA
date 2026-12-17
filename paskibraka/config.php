@@ -1,21 +1,23 @@
 <?php
 class Database
 {
-    private $db = null;
-    private $servername = "localhost";
-    private $username = "root";
-    private $password = "";
-    private $dbname = "paskibraka";
-    private $port = "";
+   	private $db = null;
+    private $servername = "sql200.infinityfree.com";
+    private $username = "if0_43717656";
+    private $password = "9EXHPDk4Ia6";
+    private $dbname = "if0_43717656_paskibraka";
+    private $port = "3306";
+
 
     public function __construct()
     {
         try {
-            $this->db = new PDO(
-                "mysql:host=$this->servername; port=$this->port; dbname=$this->dbname; charset=utf8mb4",
-                $this->username,
-                $this->password
-            );
+            $dsn = "mysql:host={$this->servername};dbname={$this->dbname};charset=utf8mb4";
+            if ($this->port !== "") {
+                $dsn = "mysql:host={$this->servername};port={$this->port};dbname={$this->dbname};charset=utf8mb4";
+            }
+
+            $this->db = new PDO($dsn, $this->username, $this->password);
             $this->db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         } catch (PDOException $e) {
             die("Koneksi database gagal: " . $e->getMessage());
@@ -113,11 +115,16 @@ class Database
         return $stmt->fetch(PDO::FETCH_ASSOC);
     }
 
-        public function queryAll($sql, $params = [])
+    public function queryAll($sql, $params = [])
     {
         $stmt = $this->db->prepare($sql);
         $stmt->execute($params);
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function select($sql, $params = [])
+    {
+        return $this->queryAll($sql, $params);
     }
 }
 ?>
