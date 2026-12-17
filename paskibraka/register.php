@@ -1,12 +1,8 @@
 <?php
 session_start();
 
-$DB_HOST = 'localhost';
-$DB_USER = 'root';
-$DB_PASS = '';
-$DB_NAME = 'paskibraka';
-
-mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+require_once __DIR__ . '/config.php';
+$db = new Database();
 
 $error = '';
 $tuser = '';
@@ -18,7 +14,6 @@ if (isset($_POST['cregister'])) {
     $tpass2      = $_POST['tpass2'] ?? '';
     $roleDipilih = $_POST['role'] ?? 'Siswa';
 
-    // Hanya dua role yang diterima. Selain itu dianggap Siswa
     if (!in_array($roleDipilih, ['Siswa', 'Panitia'], true)) {
         $roleDipilih = 'Siswa';
     }
@@ -30,30 +25,23 @@ if (isset($_POST['cregister'])) {
     } elseif (strlen($tpass) < 6) {
         $error = 'Password minimal 6 karakter.';
     } else {
-        try {
-            $conn = new mysqli($DB_HOST, $DB_USER, $DB_PASS, $DB_NAME);
-            $conn->set_charset('utf8mb4');
+        $cek = $db->get('users', ['user' => $tuser]);
 
-            $cek = $conn->prepare("SELECT id FROM users WHERE user = ? LIMIT 1");
-            $cek->bind_param('s', $tuser);
-            $cek->execute();
-            $cek->store_result();
+        if ($cek) {
+            $error = 'Username sudah digunakan, silakan pilih username lain.';
+        } else {
+            $simpan = $db->insert('users', [
+                'user'     => $tuser,
+                'password' => md5($tpass),
+                'role'     => $roleDipilih
+            ]);
 
-            if ($cek->num_rows > 0) {
-                $error = 'Username sudah digunakan, silakan pilih username lain.';
-            } else {
-                $pass_hash = md5($tpass); // sama dengan md5() di login
-                $ins = $conn->prepare("INSERT INTO users (user, password, role) VALUES (?, ?, ?)");
-                $ins->bind_param('sss', $tuser, $pass_hash, $roleDipilih);
-                $ins->execute();
-                $ins->close();
-
+            if ($simpan === 1) {
                 header("Location: index.php?daftar=sukses");
                 exit;
+            } else {
+                $error = 'Gagal mendaftar. Silakan coba lagi.';
             }
-            $cek->close();
-        } catch (Throwable $e) {
-            $error = 'Gagal mendaftar: ' . $e->getMessage();
         }
     }
 }
@@ -61,12 +49,12 @@ if (isset($_POST['cregister'])) {
 <!doctype html>
 <html lang="id">
   <head>
-    <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+    <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Daftar Akun - SELEKSI PASKIBRAKA</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/source-sans-3@5.3.0/index.css" crossorigin="anonymous" />
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css" crossorigin="anonymous" />
-    <link rel="stylesheet" href="./assets/css/adminlte.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/source-sans-3@5.0.12/index.css" crossorigin="anonymous" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" crossorigin="anonymous" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@4.0.0-rc2/dist/css/adminlte.min.css" crossorigin="anonymous" />
   </head>
 
   <body class="register-page bg-body-secondary">
@@ -119,9 +107,9 @@ if (isset($_POST['cregister'])) {
       </div>
     </main>
 
-    <script src="https://cdn.jsdelivr.net/npm/overlayscrollbars@2.16.0/browser/overlayscrollbars.browser.es6.min.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/overlayscrollbars@2.10.1/browser/overlayscrollbars.browser.es6.min.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.11.8/dist/umd/popper.min.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.min.js" crossorigin="anonymous"></script>
-    <script src="./assets/js/adminlte.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.min.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/admin-lte@4.0.0-rc2/dist/js/adminlte.min.js" crossorigin="anonymous"></script>
   </body>
 </html>
