@@ -1,21 +1,14 @@
 <?php
 error_reporting(0);
 session_start();
-date_default_timezone_set("asia/jakarta");
+date_default_timezone_set("Asia/Jakarta");
 
 if (!isset($_SESSION['panitia']) || ($_SESSION['role'] ?? '') !== 'Panitia') {
   header("location: ../");
   exit;
 }
 
-// ====== Pengaturan database (samakan dengan config.php kamu) ======
-$DB_HOST = 'localhost';
-$DB_USER = 'root';
-$DB_PASS = '';
-$DB_NAME = 'paskibraka';
-// ==================================================================
-
-mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+require_once __DIR__ . '/../config.php';
 
 if (empty($_SESSION['csrf'])) {
   $_SESSION['csrf'] = bin2hex(random_bytes(16));
@@ -36,14 +29,13 @@ $galat = '';
 $data  = null;
 
 try {
-  $db = new mysqli($DB_HOST, $DB_USER, $DB_PASS, $DB_NAME);
-  $db->set_charset('utf8mb4');
+  $db = new Database();
 
   // Ambil data pengumuman yang akan diedit
-  $stmt = $db->prepare("SELECT id, judul, isi, dibuat_pada FROM pengumuman WHERE id = ? LIMIT 1");
-  $stmt->bind_param('i', $id);
-  $stmt->execute();
-  $data = $stmt->get_result()->fetch_assoc();
+  $data = $db->fetchOne(
+    "SELECT id, judul, isi, dibuat_pada FROM pengumuman WHERE id = ? LIMIT 1",
+    [$id]
+  ) ?: null;
 
   if (!$data) {
     kembali('warning', 'Data pengumuman tidak ditemukan atau sudah dihapus.');
@@ -62,9 +54,14 @@ try {
       throw new Exception('Judul pengumuman wajib diisi.');
     }
 
-    $stmtUpd = $db->prepare("UPDATE pengumuman SET judul = ?, isi = ? WHERE id = ?");
-    $stmtUpd->bind_param('ssi', $judul, $isi, $id);
-    $stmtUpd->execute();
+    $ok = $db->save('pengumuman', [
+      'judul' => $judul,
+      'isi'   => $isi,
+    ], ['id' => $id]);
+
+    if ($ok !== 1) {
+      throw new Exception('Gagal memperbarui pengumuman.');
+    }
 
     kembali('success', 'Pengumuman berhasil diperbarui.');
   }
@@ -75,7 +72,6 @@ try {
 $valJudul = $_POST['judul'] ?? ($data['judul'] ?? '');
 $valIsi   = $_POST['isi']   ?? ($data['isi']   ?? '');
 ?>
-
 <!doctype html>
 <html lang="id">
 
@@ -245,11 +241,11 @@ $valIsi   = $_POST['isi']   ?? ($data['isi']   ?? '');
                     <div class="mb-3">
                       <label for="judul" class="form-label">Judul <span class="text-danger">*</span></label>
                       <input type="text" id="judul" name="judul" class="form-control" maxlength="150"
-                             value="<?= htmlspecialchars($valJudul) ?>" required>
+                             value="<?= htmlspecialchars((string)$valJudul) ?>" required>
                     </div>
                     <div class="mb-0">
                       <label for="isi" class="form-label">Isi pengumuman</label>
-                      <textarea id="isi" name="isi" class="form-control" rows="6" maxlength="2000"><?= htmlspecialchars($valIsi) ?></textarea>
+                      <textarea id="isi" name="isi" class="form-control" rows="6" maxlength="2000"><?= htmlspecialchars((string)$valIsi) ?></textarea>
                     </div>
                   </div>
 
