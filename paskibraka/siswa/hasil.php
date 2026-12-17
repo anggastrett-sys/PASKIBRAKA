@@ -1,41 +1,30 @@
 <?php
 error_reporting(0);
 session_start();
-date_default_timezone_set("asia/jakarta");
+date_default_timezone_set("Asia/Jakarta");
 
 if (!isset($_SESSION['siswa']) || ($_SESSION['role'] ?? '') !== 'Siswa') {
   header("location: ../");
   exit;
 }
 
-$DB_HOST = 'localhost';
-$DB_USER = 'root';
-$DB_PASS = '';
-$DB_NAME = 'paskibraka';
-
-mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+require_once __DIR__ . '/../config.php';
 
 $nama  = $_SESSION['username'] ?? '';
 $galat = '';
 $hasil = null;
-$info  = [];
 
 try {
-  $db = new mysqli($DB_HOST, $DB_USER, $DB_PASS, $DB_NAME);
-  $db->set_charset('utf8mb4');
+  $db = new Database();
 
-  // Hanya baris milik siswa yang sedang login
-  $stmt = $db->prepare(
+  $hasil = $db->fetchOne(
     "SELECT n.nilai1, n.nilai2, n.nilai3, n.nilai4, n.nilai5, n.status, n.catatan
-     FROM users u LEFT JOIN nilai n ON n.id_user = u.id
+     FROM users u
+     LEFT JOIN nilai n ON n.id_user = u.id
      WHERE u.user = ? AND u.role = 'Siswa'
-     LIMIT 1"
-  );
-  $stmt->bind_param('s', $nama);
-  $stmt->execute();
-  $hasil = $stmt->get_result()->fetch_assoc();
-
-  $info = $db->query("SELECT judul, isi, dibuat_pada FROM pengumuman ORDER BY id DESC LIMIT 20")->fetch_all(MYSQLI_ASSOC);
+     LIMIT 1",
+    [$nama]
+  ) ?: null;
 } catch (Throwable $e) {
   $galat = $e->getMessage();
 }
@@ -54,12 +43,11 @@ if ($hasil) {
 $jumlah = count($v);
 $rata   = $v ? round(array_sum($v) / $jumlah, 2) : null;
 ?>
-
 <!doctype html>
 <html lang="id">
 
 <head>
-  <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+  <meta charset="utf-8" />
   <title>HASIL SELEKSI - SELEKSI PASKIBRAKA</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
 
@@ -88,7 +76,7 @@ $rata   = $v ? round(array_sum($v) / $jumlah, 2) : null;
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/source-sans-3@5.3.0/index.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/overlayscrollbars@2.16.0/styles/overlayscrollbars.min.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css" crossorigin="anonymous" />
-  <link rel="stylesheet" href="../assets/css/adminlte.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@4.0.0/dist/css/adminlte.min.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="../assets/css/style.css" />
 </head>
 
@@ -115,16 +103,19 @@ $rata   = $v ? round(array_sum($v) / $jumlah, 2) : null;
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="light" aria-pressed="false">
                   <i class="bi bi-sun-fill me-2"></i> Light
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="dark" aria-pressed="false">
                   <i class="bi bi-moon-fill me-2"></i> Dark
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center active" data-bs-theme-value="auto" aria-pressed="true">
                   <i class="bi bi-circle-half me-2"></i> Auto
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
             </ul>
@@ -158,13 +149,11 @@ $rata   = $v ? round(array_sum($v) / $jumlah, 2) : null;
               </a>
             </li>
             <li class="nav-item">
-          <a href="formulir.php" class="nav-link">
+              <a href="formulir.php" class="nav-link">
                 <i class="nav-icon bi bi-file-earmark-text"></i>
-                <p>
-                  Formulir pendaftaran
-                </p>
-              </a>  
-            </li>  
+                <p>Formulir pendaftaran</p>
+              </a>
+            </li>
             <li class="nav-item">
               <a href="hasil.php" class="nav-link active">
                 <i class="nav-icon bi bi-clipboard-check"></i>
@@ -203,7 +192,7 @@ $rata   = $v ? round(array_sum($v) / $jumlah, 2) : null;
           <?php if ($galat): ?>
             <div class="alert alert-danger">
               <strong>Gagal memuat data.</strong> <?= htmlspecialchars($galat) ?><br>
-              Jika pesannya soal koneksi, samakan empat baris pengaturan database di bagian atas file ini dengan <code>config.php</code>.
+              Jika pesannya soal koneksi, periksa pengaturan database di <code>config.php</code>.
             </div>
           <?php else: ?>
 
@@ -242,7 +231,7 @@ $rata   = $v ? round(array_sum($v) / $jumlah, 2) : null;
               </div>
               <div class="card-body table-responsive p-0">
                 <table class="table table-striped align-middle mb-0">
-                  <thead class="table-grey">
+                  <thead class="table-light">
                     <tr>
                       <th>Tes 1</th>
                       <th>Tes 2</th>
@@ -279,7 +268,92 @@ $rata   = $v ? round(array_sum($v) / $jumlah, 2) : null;
   <script src="https://cdn.jsdelivr.net/npm/overlayscrollbars@2.16.0/browser/overlayscrollbars.browser.es6.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.11.8/dist/umd/popper.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.min.js" crossorigin="anonymous"></script>
-  <script src="../assets/js/adminlte.js"></script>
+  <script>
+    (() => {
+      'use strict';
+      const root = document.documentElement;
+      const body = document.body;
+      const KEY = 'lte-theme';
+      const mq = globalThis.matchMedia('(prefers-color-scheme: dark)');
+
+      /* ---------- Tema: Light / Dark / Auto ---------- */
+      const getStored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+      const setStored = (v) => { try { localStorage.setItem(KEY, v); } catch {} };
+
+      function applyTheme(mode) {
+        const theme = mode === 'auto' ? (mq.matches ? 'dark' : 'light') : mode;
+        root.setAttribute('data-bs-theme', theme);
+        root.style.colorScheme = theme;
+
+        document.querySelectorAll('[data-lte-theme-icon]').forEach((el) => {
+          el.classList.toggle('d-none', el.getAttribute('data-lte-theme-icon') !== mode);
+        });
+
+        document.querySelectorAll('[data-bs-theme-value]').forEach((btn) => {
+          const aktif = btn.getAttribute('data-bs-theme-value') === mode;
+          btn.classList.toggle('active', aktif);
+          btn.setAttribute('aria-pressed', aktif ? 'true' : 'false');
+          const cek = btn.querySelector('.bi-check-lg');
+          if (cek) cek.classList.toggle('d-none', !aktif);
+        });
+      }
+
+      const stored = getStored();
+      let mode = (stored === 'light' || stored === 'dark' || stored === 'auto') ? stored : 'auto';
+      applyTheme(mode);
+
+      document.querySelectorAll('[data-bs-theme-value]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          mode = btn.getAttribute('data-bs-theme-value');
+          setStored(mode);
+          applyTheme(mode);
+        });
+      });
+
+      mq.addEventListener('change', () => { if (mode === 'auto') applyTheme('auto'); });
+
+      /* ---------- Sidebar: buka / tutup ---------- */
+      const BREAKPOINT = 992;
+      let overlay = document.querySelector('.sidebar-overlay');
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.className = 'sidebar-overlay';
+        document.querySelector('.app-wrapper').appendChild(overlay);
+      }
+
+      document.querySelectorAll('[data-lte-toggle="sidebar"]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          if (window.innerWidth >= BREAKPOINT) {
+            body.classList.toggle('sidebar-collapse');
+          } else {
+            body.classList.toggle('sidebar-open');
+          }
+        });
+      });
+
+      overlay.addEventListener('click', () => body.classList.remove('sidebar-open'));
+      window.addEventListener('resize', () => {
+        if (window.innerWidth >= BREAKPOINT) body.classList.remove('sidebar-open');
+      });
+
+      /* ---------- Sidebar: filter menu ---------- */
+      const cari = document.querySelector('[data-lte-toggle="sidebar-search"]');
+      const kosong = document.querySelector('[data-lte-search-empty]');
+      if (cari) {
+        cari.addEventListener('input', () => {
+          const q = cari.value.trim().toLowerCase();
+          let ada = 0;
+          document.querySelectorAll('#navigation > .nav-item').forEach((li) => {
+            const cocok = li.textContent.toLowerCase().includes(q);
+            li.hidden = !cocok;
+            if (cocok) ada++;
+          });
+          if (kosong) kosong.hidden = ada !== 0;
+        });
+      }
+    })();
+  </script>
 </body>
 
 </html>
