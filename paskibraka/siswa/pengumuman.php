@@ -1,48 +1,31 @@
 <?php
 error_reporting(0);
 session_start();
-date_default_timezone_set("asia/jakarta");
+date_default_timezone_set("Asia/Jakarta");
 
 if (!isset($_SESSION['siswa']) || ($_SESSION['role'] ?? '') !== 'Siswa') {
   header("location: ../");
   exit;
 }
 
-// ====== Pengaturan database (samakan dengan config.php kamu) ======
-$DB_HOST = 'localhost';
-$DB_USER = 'root';
-$DB_PASS = '';
-$DB_NAME = 'paskibraka';
-// ==================================================================
-
-mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+require_once __DIR__ . '/../config.php';
 
 $nama  = $_SESSION['username'] ?? '';
 $galat = '';
 $info  = [];
 
 try {
-  $db = new mysqli($DB_HOST, $DB_USER, $DB_PASS, $DB_NAME);
-  $db->set_charset('utf8mb4');
-
-  $db->query("CREATE TABLE IF NOT EXISTS pengumuman (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    judul VARCHAR(150) NOT NULL,
-    isi TEXT NULL,
-    dibuat_pada TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-
-  $info = $db->query("SELECT id, judul, isi, dibuat_pada FROM pengumuman ORDER BY id DESC")->fetch_all(MYSQLI_ASSOC);
+  $db   = new Database();
+  $info = $db->queryAll("SELECT id, judul, isi, dibuat_pada FROM pengumuman ORDER BY id DESC");
 } catch (Throwable $e) {
   $galat = $e->getMessage();
 }
 ?>
-
 <!doctype html>
 <html lang="id">
 
 <head>
-  <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+  <meta charset="utf-8" />
   <title>PENGUMUMAN - SELEKSI PASKIBRAKA</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
 
@@ -71,7 +54,7 @@ try {
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/source-sans-3@5.3.0/index.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/overlayscrollbars@2.16.0/styles/overlayscrollbars.min.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css" crossorigin="anonymous" />
-  <link rel="stylesheet" href="../assets/css/adminlte.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@4.0.0/dist/css/adminlte.min.css" crossorigin="anonymous" />
   <link rel="stylesheet" href="../assets/css/style.css" />
 </head>
 
@@ -98,16 +81,19 @@ try {
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="light" aria-pressed="false">
                   <i class="bi bi-sun-fill me-2"></i> Light
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="dark" aria-pressed="false">
                   <i class="bi bi-moon-fill me-2"></i> Dark
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
               <li>
                 <button type="button" class="dropdown-item d-flex align-items-center active" data-bs-theme-value="auto" aria-pressed="true">
                   <i class="bi bi-circle-half me-2"></i> Auto
+                  <i class="bi bi-check-lg ms-auto d-none"></i>
                 </button>
               </li>
             </ul>
@@ -237,7 +223,92 @@ try {
   <script src="https://cdn.jsdelivr.net/npm/overlayscrollbars@2.16.0/browser/overlayscrollbars.browser.es6.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.11.8/dist/umd/popper.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.min.js" crossorigin="anonymous"></script>
-  <script src="../assets/js/adminlte.js"></script>
+  <script>
+    (() => {
+      'use strict';
+      const root = document.documentElement;
+      const body = document.body;
+      const KEY = 'lte-theme';
+      const mq = globalThis.matchMedia('(prefers-color-scheme: dark)');
+
+      /* ---------- Tema: Light / Dark / Auto ---------- */
+      const getStored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+      const setStored = (v) => { try { localStorage.setItem(KEY, v); } catch {} };
+
+      function applyTheme(mode) {
+        const theme = mode === 'auto' ? (mq.matches ? 'dark' : 'light') : mode;
+        root.setAttribute('data-bs-theme', theme);
+        root.style.colorScheme = theme;
+
+        document.querySelectorAll('[data-lte-theme-icon]').forEach((el) => {
+          el.classList.toggle('d-none', el.getAttribute('data-lte-theme-icon') !== mode);
+        });
+
+        document.querySelectorAll('[data-bs-theme-value]').forEach((btn) => {
+          const aktif = btn.getAttribute('data-bs-theme-value') === mode;
+          btn.classList.toggle('active', aktif);
+          btn.setAttribute('aria-pressed', aktif ? 'true' : 'false');
+          const cek = btn.querySelector('.bi-check-lg');
+          if (cek) cek.classList.toggle('d-none', !aktif);
+        });
+      }
+
+      const stored = getStored();
+      let mode = (stored === 'light' || stored === 'dark' || stored === 'auto') ? stored : 'auto';
+      applyTheme(mode);
+
+      document.querySelectorAll('[data-bs-theme-value]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          mode = btn.getAttribute('data-bs-theme-value');
+          setStored(mode);
+          applyTheme(mode);
+        });
+      });
+
+      mq.addEventListener('change', () => { if (mode === 'auto') applyTheme('auto'); });
+
+      /* ---------- Sidebar: buka / tutup ---------- */
+      const BREAKPOINT = 992;
+      let overlay = document.querySelector('.sidebar-overlay');
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.className = 'sidebar-overlay';
+        document.querySelector('.app-wrapper').appendChild(overlay);
+      }
+
+      document.querySelectorAll('[data-lte-toggle="sidebar"]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          if (window.innerWidth >= BREAKPOINT) {
+            body.classList.toggle('sidebar-collapse');
+          } else {
+            body.classList.toggle('sidebar-open');
+          }
+        });
+      });
+
+      overlay.addEventListener('click', () => body.classList.remove('sidebar-open'));
+      window.addEventListener('resize', () => {
+        if (window.innerWidth >= BREAKPOINT) body.classList.remove('sidebar-open');
+      });
+
+      /* ---------- Sidebar: filter menu ---------- */
+      const cari = document.querySelector('[data-lte-toggle="sidebar-search"]');
+      const kosong = document.querySelector('[data-lte-search-empty]');
+      if (cari) {
+        cari.addEventListener('input', () => {
+          const q = cari.value.trim().toLowerCase();
+          let ada = 0;
+          document.querySelectorAll('#navigation > .nav-item').forEach((li) => {
+            const cocok = li.textContent.toLowerCase().includes(q);
+            li.hidden = !cocok;
+            if (cocok) ada++;
+          });
+          if (kosong) kosong.hidden = ada !== 0;
+        });
+      }
+    })();
+  </script>
 </body>
 
 </html>
